@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>GPS Essence — le carburant le moins cher sur ta route</title>
+  <meta name="description" content="Trouve les stations-service les moins chères sur ton trajet, à partir des prix officiels.">
+  <meta name="theme-color" content="#0f766e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="GPS Essence">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="panel">
+      <header class="topbar">
+        <h1><span aria-hidden="true">⛽</span> GPS Essence</h1>
+        <span id="freshness" class="muted small"></span>
+      </header>
+
+      <nav id="favorites" class="chips" aria-label="Trajets favoris"></nav>
+
+      <form id="trip" class="card" autocomplete="off">
+        <div class="fuels" role="radiogroup" aria-label="Carburant" id="fuels"></div>
+
+        <div class="route-fields">
+          <div class="field">
+            <label for="from">Départ</label>
+            <div class="input-row">
+              <input id="from" type="text" placeholder="Adresse, ville…" enterkeyhint="next">
+              <button type="button" id="locate" class="icon-btn" title="Utiliser ma position" aria-label="Utiliser ma position">📍</button>
+            </div>
+            <ul class="suggestions" id="from-sugg" role="listbox" hidden></ul>
+          </div>
+          <button type="button" id="swap" class="swap" title="Inverser départ et arrivée" aria-label="Inverser départ et arrivée">⇅</button>
+          <div class="field">
+            <label for="to">Arrivée</label>
+            <div class="input-row">
+              <input id="to" type="text" placeholder="Adresse, ville…" enterkeyhint="search">
+            </div>
+            <ul class="suggestions" id="to-sugg" role="listbox" hidden></ul>
+          </div>
+        </div>
+
+        <details class="settings">
+          <summary>Réglages</summary>
+          <div class="settings-grid">
+            <label>Écart max. de la route
+              <select id="maxKm">
+                <option value="0.3">300 m</option>
+                <option value="1">1 km</option>
+                <option value="2">2 km</option>
+                <option value="5">5 km</option>
+              </select>
+            </label>
+            <label>Litres à mettre
+              <input id="litres" type="number" min="5" max="150" step="5" inputmode="numeric">
+            </label>
+            <label>Conso (L/100 km)
+              <input id="conso" type="number" min="2" max="30" step="0.5" inputmode="decimal">
+            </label>
+            <label>Trier par
+              <select id="sort">
+                <option value="cost">Coût réel (prix + détour)</option>
+                <option value="price">Prix au litre</option>
+                <option value="along">Ordre sur la route</option>
+              </select>
+            </label>
+          </div>
+        </details>
+
+        <button type="submit" class="primary" id="go">Trouver les stations</button>
+      </form>
+
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+
+      <section id="results" hidden>
+        <div class="summary">
+          <div>
+            <strong id="sum-main"></strong>
+            <div id="sum-sub" class="muted small"></div>
+          </div>
+          <button type="button" id="save-fav" class="ghost">☆ Enregistrer</button>
+        </div>
+        <div id="savings" class="savings" hidden></div>
+        <div class="view-toggle" role="tablist">
+          <button type="button" data-view="list" class="active" role="tab">Liste</button>
+          <button type="button" data-view="map" role="tab">Carte</button>
+        </div>
+        <ol id="list" class="list"></ol>
+      </section>
+
+      <footer class="muted small">
+        Prix : <a href="https://www.prix-carburants.gouv.fr/" target="_blank" rel="noopener">prix-carburants.gouv.fr</a>
+        · Itinéraires & carte : <a href="https://geoservices.ign.fr/" target="_blank" rel="noopener">IGN Géoplateforme</a>
+      </footer>
+    </aside>
+
+    <div id="map" class="map" aria-label="Carte"></div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

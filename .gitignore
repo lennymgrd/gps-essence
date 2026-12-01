@@ -1,0 +1,4 @@
+# Généré par scripts/fetch_prices.py (en local et par la GitHub Action)
+public/data/
+.DS_Store
+__pycache__/
