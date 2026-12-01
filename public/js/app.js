@@ -8,6 +8,9 @@ const FUELS = [
   ["gazole", "Gazole"], ["e10", "E10"], ["sp95", "SP95"],
   ["sp98", "SP98"], ["e85", "E85"], ["gplc", "GPL"],
 ];
+const FUEL_LABEL = Object.fromEntries(FUELS);
+const ENGINE_FUELS = { diesel: ["gazole"], gpl: ["gplc"], e85: ["e85"] }; // essence : cases à cocher
+
 const ROAD_FACTOR = 1.4;   // détour estimé = 2 × écart à vol d'oiseau × facteur
 const REFINE_TOP = 6;      // nb de stations dont on calcule le vrai détour
 const STALE_DAYS = 3;      // au-delà, le prix est signalé comme ancien
@@ -15,12 +18,14 @@ const MAX_RESULTS = 40;
 
 const LS_SETTINGS = "gpsessence.settings";
 const LS_FAVS = "gpsessence.favorites";
+const LS_VEHICLES = "gpsessence.vehicles";
 
 const settings = Object.assign(
-  { fuel: "gazole", maxKm: 1, litres: 40, conso: 6.5, sort: "cost" },
+  { fuel: "gazole", maxKm: 1, litres: 40, conso: 6.5, sort: "cost", vehicleId: null },
   JSON.parse(localStorage.getItem(LS_SETTINGS) || "{}")
 );
 let favorites = JSON.parse(localStorage.getItem(LS_FAVS) || "[]");
+let vehicles = JSON.parse(localStorage.getItem(LS_VEHICLES) || "[]");
 
 const HERE = { here: true, label: "Ma position" };
 const places = { from: null, to: null };   // lieu sélectionné pour chaque champ
@@ -29,8 +34,9 @@ let searchSeq = 0;
 
 const $ = (sel) => document.querySelector(sel);
 const fmtEUR = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
+const fmtNum = (n, d = 1) => n.toLocaleString("fr-FR", { maximumFractionDigits: d });
 const fmtPrice = (p) => p.toLocaleString("fr-FR", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
-const fmtKm = (km) => km < 1 ? `${Math.round(km * 1000)} m` : `${km.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} km`;
+const fmtKm = (km) => km < 1 ? `${Math.round(km * 1000)} m` : `${fmtNum(km)} km`;
 const fmtDuration = (s) => {
   const m = Math.round(s / 60);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
@@ -40,12 +46,28 @@ const titleCase = (s) => s.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (m, a, b
 
 function saveSettings() { localStorage.setItem(LS_SETTINGS, JSON.stringify(settings)); }
 function saveFavs() { localStorage.setItem(LS_FAVS, JSON.stringify(favorites)); }
+function saveVehicles() { localStorage.setItem(LS_VEHICLES, JSON.stringify(vehicles)); }
 
 function setStatus(msg, isError = false) {
   const el = $("#status");
   el.textContent = msg || "";
   el.classList.toggle("error", isError);
 }
+
+// ---------------------------------------------------------------------------
+// Voiture active → carburants, conso, litres
+// ---------------------------------------------------------------------------
+function activeVehicle() {
+  return vehicles.find((v) => v.id === settings.vehicleId) || null;
+}
+
+function profile() {
+  const v = activeVehicle();
+  if (v) return { fuels: v.fuels, conso: v.conso, litres: v.litres, name: v.name };
+  return { fuels: [settings.fuel], conso: settings.conso, litres: settings.litres, name: null };
+}
+
+const fuelsText = (fuels) => fuels.map((f) => FUEL_LABEL[f]).join(", ");
 
 // ---------------------------------------------------------------------------
 // Carte
@@ -60,22 +82,144 @@ const stationLayer = L.layerGroup().addTo(map);
 const markers = new Map();
 
 // ---------------------------------------------------------------------------
-// Formulaire : carburants, réglages, autocomplétion
+// Sélecteur de voiture / carburant
 // ---------------------------------------------------------------------------
-function renderFuels() {
+function renderVehiclePicker() {
+  const v = activeVehicle();
+  const box = $("#vehicles");
+  if (vehicles.length) {
+    box.innerHTML = vehicles.map((x) =>
+      `<button type="button" role="radio" data-vehicle="${esc(x.id)}" aria-checked="${x.id === settings.vehicleId}">
+        <strong>${esc(x.name)}</strong><span>${esc(fuelsText(x.fuels))} · ${fmtNum(x.conso)} L/100</span>
+      </button>`).join("") +
+      `<button type="button" role="radio" data-vehicle="" aria-checked="${!v}"><strong>Autre</strong><span>choisir le carburant</span></button>`;
+  } else {
+    box.innerHTML = `<button type="button" class="add" data-add-vehicle>+ Ajouter ma voiture</button>`;
+  }
+  $("#fuels").hidden = !!v;
+  document.querySelectorAll(".manual-only").forEach((el) => { el.hidden = !!v; });
   $("#fuels").innerHTML = FUELS.map(([id, label]) =>
     `<button type="button" role="radio" data-fuel="${id}" aria-checked="${id === settings.fuel}">${label}</button>`
   ).join("");
 }
+
+$("#vehicles").addEventListener("click", (e) => {
+  if (e.target.closest("[data-add-vehicle]")) { openGarage(true); return; }
+  const b = e.target.closest("button[data-vehicle]");
+  if (!b) return;
+  settings.vehicleId = b.dataset.vehicle || null;
+  saveSettings();
+  renderVehiclePicker();
+  if (current) search();
+});
+
 $("#fuels").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-fuel]");
   if (!b) return;
   settings.fuel = b.dataset.fuel;
   saveSettings();
-  renderFuels();
+  renderVehiclePicker();
   if (current) search();
 });
 
+// ---------------------------------------------------------------------------
+// Fenêtre « Mes voitures »
+// ---------------------------------------------------------------------------
+const garage = $("#garage");
+const vForm = $("#vehicle-form");
+let editingId = null;
+
+function openGarage(directToForm = false) {
+  if (directToForm || !vehicles.length) showVehicleForm(null);
+  else showGarageList();
+  if (!garage.open) garage.showModal();
+}
+
+function showGarageList() {
+  $("#garage-list-view").hidden = false;
+  vForm.hidden = true;
+  $("#garage-empty").hidden = vehicles.length > 0;
+  $("#garage-list").innerHTML = vehicles.map((v) =>
+    `<li><div><strong>${esc(v.name)}</strong>
+      <span>${esc(fuelsText(v.fuels))} · ${fmtNum(v.conso)} L/100 km · plein de ${v.litres} L</span></div>
+      <button type="button" class="ghost" data-edit="${esc(v.id)}">Modifier</button></li>`).join("");
+}
+
+function showVehicleForm(v) {
+  editingId = v?.id ?? null;
+  $("#garage-list-view").hidden = true;
+  vForm.hidden = false;
+  $("#vehicle-form-title").textContent = v ? `Modifier ${v.name}` : "Ajouter une voiture";
+  $("#v-delete").hidden = !v;
+  $("#v-name").value = v?.name ?? "";
+  $("#v-conso").value = v?.conso ?? "";
+  $("#v-conso").placeholder = "ex. 6,5";
+  $("#v-litres").value = v?.litres ?? "";
+  $("#v-litres").placeholder = "ex. 40";
+  const engine = v?.engine ?? "essence";
+  vForm.querySelector(`input[name="engine"][value="${engine}"]`).checked = true;
+  const petrol = engine === "essence" ? v?.fuels ?? ["e10", "sp95", "sp98"] : ["e10", "sp95", "sp98"];
+  vForm.querySelectorAll('input[name="pfuel"]').forEach((cb) => { cb.checked = petrol.includes(cb.value); });
+  $("#v-petrol").hidden = engine !== "essence";
+  setTimeout(() => $("#v-name").focus(), 50);
+}
+
+$("#open-garage").addEventListener("click", () => openGarage());
+$("#add-vehicle").addEventListener("click", () => showVehicleForm(null));
+$("#garage-list").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-edit]");
+  if (b) showVehicleForm(vehicles.find((v) => v.id === b.dataset.edit));
+});
+garage.addEventListener("click", (e) => {
+  if (e.target.closest("[data-close]") || e.target === garage) garage.close();
+});
+$("#v-engine").addEventListener("change", () => {
+  $("#v-petrol").hidden = vForm.engine.value !== "essence";
+});
+$("#v-cancel").addEventListener("click", () => {
+  if (vehicles.length) showGarageList(); else garage.close();
+});
+$("#v-delete").addEventListener("click", () => {
+  const v = vehicles.find((x) => x.id === editingId);
+  if (!v || !confirm(`Supprimer ${v.name} ?`)) return;
+  vehicles = vehicles.filter((x) => x.id !== editingId);
+  if (settings.vehicleId === editingId) settings.vehicleId = vehicles[0]?.id ?? null;
+  saveVehicles(); saveSettings();
+  renderVehiclePicker();
+  if (vehicles.length) showGarageList(); else garage.close();
+  if (current) search();
+});
+
+vForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const engine = vForm.engine.value;
+  const fuels = engine === "essence"
+    ? [...vForm.querySelectorAll('input[name="pfuel"]:checked')].map((cb) => cb.value)
+    : ENGINE_FUELS[engine];
+  if (!fuels.length) { alert("Coche au moins un carburant."); return; }
+  const data = {
+    name: $("#v-name").value.trim(),
+    engine,
+    fuels,
+    conso: Number($("#v-conso").value),
+    litres: Number($("#v-litres").value),
+  };
+  if (editingId) {
+    Object.assign(vehicles.find((v) => v.id === editingId), data);
+  } else {
+    const id = Date.now().toString(36);
+    vehicles.push({ id, ...data });
+    settings.vehicleId = id;   // la voiture qu'on vient d'ajouter devient la voiture active
+  }
+  saveVehicles(); saveSettings();
+  renderVehiclePicker();
+  garage.close();
+  if (current) search();
+});
+
+// ---------------------------------------------------------------------------
+// Réglages & autocomplétion
+// ---------------------------------------------------------------------------
 for (const id of ["maxKm", "litres", "conso", "sort"]) {
   const el = $("#" + id);
   el.value = settings[id];
@@ -83,8 +227,10 @@ for (const id of ["maxKm", "litres", "conso", "sort"]) {
     settings[id] = id === "sort" ? el.value : Number(el.value);
     saveSettings();
     if (!current) return;
-    if (id === "maxKm") search();
-    else { computeCosts(current.results); renderResults(); }
+    if (id === "maxKm") return search();
+    current.profile = profile();
+    computeCosts(current.results);
+    renderResults();
   });
 }
 
@@ -159,9 +305,9 @@ async function resolvePlace(field) {
   if (p?.here) return { ...(await currentPosition()), label: "Ma position", here: true };
   if (p) return p;
   const q = $("#" + field).value.trim();
-  if (!q) throw new Error(field === "from" ? "Indique un point de départ" : "Indique une destination");
+  if (!q) throw new Error(field === "from" ? "Indique un point de départ." : "Indique où tu vas.");
   const [first] = await geocode(q);
-  if (!first) throw new Error(`Adresse introuvable : « ${q} »`);
+  if (!first) throw new Error(`Adresse introuvable : « ${q} ».`);
   setPlace(field, first);
   return first;
 }
@@ -177,29 +323,35 @@ async function search() {
   btn.disabled = true;
   setStatus("Calcul de l'itinéraire…");
   try {
+    const prof = profile();
     const [from, to] = await Promise.all([resolvePlace("from"), resolvePlace("to")]);
     const [data, base] = await Promise.all([loadStations(), route(from, to)]);
     if (seq !== searchSeq) return;
 
     const index = buildRouteIndex(base.coords);
-    const results = stationsAlongRoute(index, data.stations, settings.fuel, settings.maxKm);
+    const results = stationsAlongRoute(index, data.stations, prof.fuels, settings.maxKm);
     for (const s of results) {
-      s.price = s.p[settings.fuel][0];
-      s.maj = s.p[settings.fuel][1];
+      // Carburant le moins cher parmi ceux que la voiture accepte
+      let best = null;
+      for (const f of prof.fuels) {
+        const p = s.p[f];
+        if (p && (!best || p[0] < best[1])) best = [f, p[0], p[1]];
+      }
+      [s.fuel, s.price, s.maj] = best;
       s.detourKm = 2 * s.dist * ROAD_FACTOR;
       s.detourS = null;
       s.exact = false;
     }
-    current = { from, to, base, results, fuel: settings.fuel };
+    current = { from, to, base, results, profile: prof };
     computeCosts(results);
     drawRoute(base.coords);
     renderResults(true);
 
     if (!results.length) {
-      setStatus("Aucune station trouvée sur ce trajet. Essaie d'élargir l'écart max. dans les réglages.");
+      setStatus(`Aucune station à moins de ${fmtKm(settings.maxKm)} de la route. Tu peux augmenter l'écart dans les réglages.`);
       return;
     }
-    setStatus("Vérification des détours…");
+    setStatus("Calcul des détours…");
     await refineDetours(seq);
     if (seq === searchSeq) setStatus("");
   } catch (err) {
@@ -211,9 +363,10 @@ async function search() {
 }
 
 function computeCosts(results) {
+  const { conso, litres } = current.profile;
   for (const s of results) {
-    s.detourCost = s.detourKm * (settings.conso / 100) * s.price;
-    s.cost = s.price * settings.litres + s.detourCost;
+    s.detourCost = s.detourKm * (conso / 100) * s.price;
+    s.cost = s.price * litres + s.detourCost;
   }
 }
 
@@ -225,7 +378,7 @@ function sorted(results) {
 /** Calcule le vrai détour (itinéraire via la station) pour les meilleures stations. */
 async function refineDetours(seq) {
   const done = new Set();
-  // On boucle : si une station vérifiée chute au classement, la suivante est vérifiée à son tour.
+  // Si une station vérifiée recule au classement, la suivante est vérifiée à son tour.
   for (let round = 0; round < 3; round++) {
     const byCost = [...current.results].sort((a, b) => a.cost - b.cost);
     const todo = byCost.slice(0, REFINE_TOP).filter((s) => !done.has(s.i));
@@ -287,28 +440,29 @@ function navLinks(s) {
 }
 
 function renderResults(fresh = false) {
-  const { results, base } = current;
+  const { results, base, profile: prof } = current;
   $("#results").hidden = false;
 
-  const fuelLabel = FUELS.find(([id]) => id === current.fuel)[1];
-  $("#sum-main").textContent = `${results.length} station${results.length > 1 ? "s" : ""} ${fuelLabel} sur la route`;
-  $("#sum-sub").textContent = `${fmtKm(base.distance / 1000)} · ${fmtDuration(base.duration)} · ${current.from.label} → ${current.to.label}`;
+  const n = `${results.length} station${results.length > 1 ? "s" : ""} sur la route`;
+  $("#sum-main").textContent = prof.name ? `${prof.name} : ${n}` : `${FUEL_LABEL[prof.fuels[0]]} : ${n}`;
+  $("#sum-sub").textContent = `${fmtKm(base.distance / 1000)}, ${fmtDuration(base.duration)}. ${current.from.label} → ${current.to.label}`;
 
-  const list = sorted(results).slice(0, MAX_RESULTS);
+  const order = sorted(results);
+  const list = order.slice(0, MAX_RESULTS);
   const prices = results.map((s) => s.price);
   const min = Math.min(...prices), max = Math.max(...prices);
+  const multiFuel = prof.fuels.length > 1;
 
-  // Économie potentielle : meilleure station vs la plus chère du trajet
+  // Écart entre le plein le moins cher et le plus cher du trajet
   const sav = $("#savings");
   if (results.length >= 2) {
-    const best = [...results].sort((a, b) => a.cost - b.cost)[0];
-    const worst = Math.max(...results.map((s) => s.cost));
-    const gain = worst - best.cost;
-    sav.hidden = gain < 0.5;
-    sav.innerHTML = `💡 Jusqu'à <strong>${fmtEUR.format(gain)}</strong> d'économie sur un plein de ${settings.litres} L en choisissant bien ta station.`;
+    const costs = results.map((s) => s.cost);
+    const lo = Math.min(...costs), hi = Math.max(...costs);
+    sav.hidden = hi - lo < 0.5;
+    sav.innerHTML = `Sur ce trajet, un plein de ${prof.litres} L coûte entre <strong>${fmtEUR.format(lo)}</strong> et ${fmtEUR.format(hi)}, détour compris.`;
   } else sav.hidden = true;
 
-  const bestId = sorted(results)[0]?.i;
+  const bestId = order[0]?.i;
   $("#list").innerHTML = list.map((s, idx) => {
     const cls = priceClass(s.price, min, max);
     const links = navLinks(s);
@@ -317,7 +471,7 @@ function renderResults(fresh = false) {
       : `${s.exact ? "" : "≈ "}+${fmtKm(s.detourKm)}${s.detourS != null ? ` / +${Math.max(1, Math.round(s.detourS / 60))} min` : ""} de détour`;
     return `<li class="station ${s.i === bestId && settings.sort === "cost" ? "best" : ""}" data-id="${s.i}">
       <span class="rank">${idx + 1}</span>
-      <span class="price ${cls}">${fmtPrice(s.price)} <small>€/L</small></span>
+      <span class="price ${cls}">${fmtPrice(s.price)} <small>€/L${multiFuel ? ` · ${FUEL_LABEL[s.fuel]}` : ""}</small></span>
       <span class="actions">
         <a class="go" href="${esc(links.google)}" target="_blank" rel="noopener">Y aller</a>
         <a href="${esc(links.waze)}" target="_blank" rel="noopener">Waze</a>
@@ -326,18 +480,17 @@ function renderResults(fresh = false) {
       <span class="meta">
         <span>km ${Math.round(s.along)}</span>
         <span>${detour}</span>
-        <span>Plein ${settings.litres} L : <strong>${fmtEUR.format(s.cost)}</strong></span>
+        <span>Plein de ${prof.litres} L : <strong>${fmtEUR.format(s.cost)}</strong></span>
         ${s.h ? '<span class="badge">24/24</span>' : ""}
         <span class="${stale ? "stale" : ""}">${ageLabel(s.maj)}</span>
       </span>
     </li>`;
   }).join("");
 
-  // Marqueurs
+  // Étiquette de prix pour les 10 meilleures, simple point pour les autres (lisibilité en ville)
   stationLayer.clearLayers();
   markers.clear();
-  // Étiquette de prix pour les 10 meilleures, simple point pour les autres (lisibilité en ville)
-  const rank = new Map(sorted(results).map((s, i) => [s.i, i]));
+  const rank = new Map(order.map((s, i) => [s.i, i]));
   for (const s of results) {
     const cls = priceClass(s.price, min, max);
     const r = rank.get(s.i);
@@ -390,7 +543,7 @@ document.querySelector(".view-toggle").addEventListener("click", (e) => {
 });
 
 // ---------------------------------------------------------------------------
-// Favoris
+// Trajets enregistrés
 // ---------------------------------------------------------------------------
 const placeForStorage = (p) => p.here ? HERE : { label: p.label, lat: p.lat, lon: p.lon };
 
@@ -418,25 +571,25 @@ $("#favorites").addEventListener("click", (e) => {
 });
 $("#save-fav").addEventListener("click", () => {
   if (!current) return;
-  const suggestion = current.from.here ? `Vers ${current.to.label.split(" ").slice(-1)[0]}` : "Mon trajet";
-  const name = prompt("Nom du trajet (ex. « Retour maison ») :", suggestion);
-  if (!name) return;
+  const name = prompt("Nom du trajet (ex. « Retour maison ») :", "");
+  if (!name?.trim()) return;
   favorites.push({ name: name.trim(), from: placeForStorage(current.from), to: placeForStorage(current.to) });
   saveFavs();
   renderFavorites();
-  setStatus(`Trajet « ${name.trim()} » enregistré. Un appui dessus suffira la prochaine fois.`);
+  setStatus(`« ${name.trim()} » est enregistré en haut de la page.`);
 });
 
 // ---------------------------------------------------------------------------
 // Démarrage
 // ---------------------------------------------------------------------------
-renderFuels();
+if (settings.vehicleId && !activeVehicle()) settings.vehicleId = null;
+renderVehiclePicker();
 renderFavorites();
 if (!places.from) setPlace("from", HERE);
 
 loadStations().then((d) => {
   const mins = Math.round((Date.now() / 1000 - d.updated) / 60);
-  $("#freshness").textContent = mins < 60 ? `Prix à jour (il y a ${mins} min)`
+  $("#freshness").textContent = mins < 60 ? `Prix mis à jour il y a ${mins} min`
     : `Prix du ${new Date(d.updated * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}`;
 }).catch((e) => setStatus(e.message, true));
 

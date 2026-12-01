@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>GPS Essence — le carburant le moins cher sur ta route</title>
-  <meta name="description" content="Trouve les stations-service les moins chères sur ton trajet, à partir des prix officiels.">
+  <title>GPS Essence : le carburant le moins cher sur ta route</title>
+  <meta name="description" content="Les stations les moins chères sur ton trajet, d'après les prix publiés par l'État.">
   <meta name="theme-color" content="#0f766e">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -19,21 +19,30 @@
   <div class="app">
     <aside class="panel">
       <header class="topbar">
-        <h1><span aria-hidden="true">⛽</span> GPS Essence</h1>
+        <h1><img src="icon.svg" alt="" width="28" height="28"> GPS Essence</h1>
         <span id="freshness" class="muted small"></span>
       </header>
 
-      <nav id="favorites" class="chips" aria-label="Trajets favoris"></nav>
+      <nav id="favorites" class="chips" aria-label="Trajets enregistrés"></nav>
 
       <form id="trip" class="card" autocomplete="off">
-        <div class="fuels" role="radiogroup" aria-label="Carburant" id="fuels"></div>
+        <div class="vehicle-block">
+          <div class="vehicle-head">
+            <span class="label">Voiture</span>
+            <button type="button" id="open-garage" class="link-btn">Mes voitures</button>
+          </div>
+          <div id="vehicles" class="vehicles" role="radiogroup" aria-label="Voiture"></div>
+          <div class="fuels" role="radiogroup" aria-label="Carburant" id="fuels"></div>
+        </div>
 
         <div class="route-fields">
           <div class="field">
             <label for="from">Départ</label>
             <div class="input-row">
               <input id="from" type="text" placeholder="Adresse, ville…" enterkeyhint="next">
-              <button type="button" id="locate" class="icon-btn" title="Utiliser ma position" aria-label="Utiliser ma position">📍</button>
+              <button type="button" id="locate" class="icon-btn" title="Partir de ma position" aria-label="Partir de ma position">
+                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              </button>
             </div>
             <ul class="suggestions" id="from-sugg" role="listbox" hidden></ul>
           </div>
@@ -50,7 +59,7 @@
         <details class="settings">
           <summary>Réglages</summary>
           <div class="settings-grid">
-            <label>Écart max. de la route
+            <label>Écart max. avec la route
               <select id="maxKm">
                 <option value="0.3">300 m</option>
                 <option value="1">1 km</option>
@@ -58,18 +67,18 @@
                 <option value="5">5 km</option>
               </select>
             </label>
-            <label>Litres à mettre
-              <input id="litres" type="number" min="5" max="150" step="5" inputmode="numeric">
-            </label>
-            <label>Conso (L/100 km)
-              <input id="conso" type="number" min="2" max="30" step="0.5" inputmode="decimal">
-            </label>
             <label>Trier par
               <select id="sort">
-                <option value="cost">Coût réel (prix + détour)</option>
+                <option value="cost">Prix du plein, détour compris</option>
                 <option value="price">Prix au litre</option>
                 <option value="along">Ordre sur la route</option>
               </select>
+            </label>
+            <label class="manual-only">Litres à mettre
+              <input id="litres" type="number" min="5" max="150" step="5" inputmode="numeric">
+            </label>
+            <label class="manual-only">Conso (L/100 km)
+              <input id="conso" type="number" min="2" max="30" step="0.1" inputmode="decimal">
             </label>
           </div>
         </details>
@@ -96,13 +105,73 @@
       </section>
 
       <footer class="muted small">
-        Prix : <a href="https://www.prix-carburants.gouv.fr/" target="_blank" rel="noopener">prix-carburants.gouv.fr</a>
-        · Itinéraires & carte : <a href="https://geoservices.ign.fr/" target="_blank" rel="noopener">IGN Géoplateforme</a>
+        Prix : <a href="https://www.prix-carburants.gouv.fr/" target="_blank" rel="noopener">prix-carburants.gouv.fr</a>.
+        Itinéraires et carte : <a href="https://geoservices.ign.fr/" target="_blank" rel="noopener">IGN</a>.
+        Tes voitures et trajets restent sur cet appareil.
       </footer>
     </aside>
 
     <div id="map" class="map" aria-label="Carte"></div>
   </div>
+
+  <dialog id="garage" class="dialog">
+    <section id="garage-list-view">
+      <header class="dialog-head">
+        <h2>Mes voitures</h2>
+        <button type="button" class="icon-close" data-close aria-label="Fermer">×</button>
+      </header>
+      <ul id="garage-list" class="garage-list"></ul>
+      <p id="garage-empty" class="muted">Aucune voiture pour l'instant. Ajoute la tienne pour ne plus avoir à choisir le carburant ni régler la consommation.</p>
+      <button type="button" id="add-vehicle" class="primary">Ajouter une voiture</button>
+    </section>
+
+    <form id="vehicle-form" hidden>
+      <header class="dialog-head">
+        <h2 id="vehicle-form-title">Ajouter une voiture</h2>
+        <button type="button" class="icon-close" data-close aria-label="Fermer">×</button>
+      </header>
+
+      <label class="block">Nom
+        <input id="v-name" type="text" placeholder="Clio 4, la Golf de Julie…" required maxlength="40">
+      </label>
+
+      <fieldset class="block">
+        <legend>Moteur</legend>
+        <div class="segmented" id="v-engine">
+          <label><input type="radio" name="engine" value="essence" checked> Essence</label>
+          <label><input type="radio" name="engine" value="diesel"> Diesel</label>
+          <label><input type="radio" name="engine" value="gpl"> GPL</label>
+          <label><input type="radio" name="engine" value="e85"> E85</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="block" id="v-petrol">
+        <legend>Carburants qu'elle accepte</legend>
+        <div class="checks">
+          <label><input type="checkbox" name="pfuel" value="e10" checked> SP95-E10</label>
+          <label><input type="checkbox" name="pfuel" value="sp95" checked> SP95</label>
+          <label><input type="checkbox" name="pfuel" value="sp98" checked> SP98</label>
+        </div>
+        <p class="muted small">L'appli prend le moins cher des carburants cochés dans chaque station. Décoche l'E10 si ta voiture ne le supporte pas (c'est indiqué dans la trappe à carburant).</p>
+      </fieldset>
+
+      <div class="two-cols">
+        <label class="block">Conso moyenne (L/100 km)
+          <input id="v-conso" type="number" min="2" max="30" step="0.1" inputmode="decimal" required>
+        </label>
+        <label class="block">Litres par plein
+          <input id="v-litres" type="number" min="5" max="150" step="1" inputmode="numeric" required>
+        </label>
+      </div>
+      <p class="muted small">La conso sert à chiffrer le détour. Les litres servent à calculer le prix du plein.</p>
+
+      <div class="dialog-actions">
+        <button type="button" id="v-delete" class="danger" hidden>Supprimer</button>
+        <button type="button" id="v-cancel" class="ghost">Annuler</button>
+        <button type="submit" class="primary">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>

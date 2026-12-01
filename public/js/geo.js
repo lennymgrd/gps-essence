@@ -80,14 +80,17 @@ export function locateOnRoute(index, lon, lat, maxKm) {
   return best <= maxKm ? { dist: best, along } : null;
 }
 
-/** Stations du jeu de données situées dans le couloir autour du trajet. */
-export function stationsAlongRoute(index, stations, fuel, maxKm) {
+/**
+ * Stations situées dans le couloir autour du trajet et qui vendent au moins
+ * un des carburants demandés (`fuels` : tableau, ex. ["e10", "sp95", "sp98"]).
+ */
+export function stationsAlongRoute(index, stations, fuels, maxKm) {
   const marginLat = maxKm / KM_PER_DEG_LAT;
   const marginLon = maxKm / index.kx;
   const [minLon, minLat, maxLon, maxLat] = index.bbox;
   const out = [];
   for (const s of stations) {
-    if (!s.p[fuel]) continue;
+    if (!fuels.some((f) => s.p[f])) continue;
     if (s.lo < minLon - marginLon || s.lo > maxLon + marginLon) continue;
     if (s.la < minLat - marginLat || s.la > maxLat + marginLat) continue;
     const loc = locateOnRoute(index, s.lo, s.la, maxKm);
